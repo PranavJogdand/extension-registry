@@ -60,12 +60,25 @@ def highlight(code: str, language: str, _attributes: str) -> str:
 MARKDOWN = MarkdownIt("commonmark", {"html": True, "highlight": highlight}).enable("table")
 
 
-def render_markdown(text: str | None, base_url: str | None = None, heading_offset: int = 0) -> str:
+def rebase_links(tokens: list, base_url: str | None, image_base_url: str | None = None) -> None:
+    """Point relative links at base_url and relative images at image_base_url."""
+    for token in tokens:
+        for child in token.children or []:
+            for attribute, base in (("href", base_url), ("src", image_base_url or base_url)):
+                value = child.attrGet(attribute)
+                if base and value and not ABSOLUTE_LINK.match(value):
+                    child.attrSet(attribute, base + value)
+
+
+def render_markdown(
+    text: str | None, base_url: str | None = None, heading_offset: int = 0, image_base_url: str | None = None
+) -> str:
     """Render Markdown from the extensions repository.
 
     Relative links point at base_url, so README links keep working on this
-    site. Headings move down by heading_offset, so a README's h1 does not
-    compete with the page title.
+    site; relative images point at image_base_url when it is given. Headings
+    move down by heading_offset, so a README's h1 does not compete with the
+    page title.
     """
     if not text:
         return ""
@@ -74,12 +87,49 @@ def render_markdown(text: str | None, base_url: str | None = None, heading_offse
         if token.type in ("heading_open", "heading_close") and heading_offset:
             level = min(6, int(token.tag[1]) + heading_offset)
             token.tag = f"h{level}"
-        for child in token.children or []:
-            for attribute in ("href", "src"):
-                value = child.attrGet(attribute)
-                if base_url and value and not ABSOLUTE_LINK.match(value):
-                    child.attrSet(attribute, base_url + value)
+    rebase_links(tokens, base_url, image_base_url)
     return MARKDOWN.renderer.render(tokens, MARKDOWN.options, {})
+
+
+def render_readme(
+    text: str, base_url: str | None = None, image_base_url: str | None = None, level: int = 3
+) -> tuple[str, list[tuple[str, str]]]:
+    """Render an extension README inside a section of the extension page.
+
+    The README's own title is dropped, since the page already has one. The
+    remaining headings start at level and get ids. Returns the HTML and the
+    top-level headings, as (id, title), for "On this page".
+    """
+    tokens = MARKDOWN.parse(text)
+    if len(tokens) >= 3 and tokens[0].type == "heading_open" and tokens[0].tag == "h1":
+        tokens = tokens[3:]
+    levels = [int(token.tag[1]) for token in tokens if token.type == "heading_open"]
+    top = min(levels) if levels else level
+    offset = level - top
+    rebase_links(tokens, base_url, image_base_url)
+
+    headings: list[tuple[str, str]] = []
+    used: set[str] = set()
+    for index, token in enumerate(tokens):
+        if token.type not in ("heading_open", "heading_close"):
+            continue
+        original = int(token.tag[1])
+        token.tag = f"h{min(6, original + offset)}"
+        if token.type != "heading_open":
+            continue
+        inline = tokens[index + 1]
+        title = "".join(
+            child.content for child in inline.children or [] if child.type in ("text", "code_inline")
+        ).strip()
+        base = anchor("doc", title) or "doc"
+        identifier, number = base, 2
+        while identifier in used:
+            identifier, number = f"{base}-{number}", number + 1
+        used.add(identifier)
+        token.attrSet("id", identifier)
+        if original == top:
+            headings.append((identifier, title))
+    return MARKDOWN.renderer.render(tokens, MARKDOWN.options, {}), headings
 
 
 PROFILE_EXAMPLE = re.compile(r"In a Profile, this declares:\n\n```[^\n]*\n.*?\n```\n*", re.S)
@@ -186,12 +236,41 @@ def render_cards(extensions: list[dict]) -> str:
     return f'<div class="cards">{"".join(card(extension) for extension in extensions)}</div>'
 
 
-def render_home_list(registry: dict) -> str:
+def by_namespace(extensions: list[dict]) -> dict[str, list[dict]]:
     grouped: dict[str, list[dict]] = {}
-    for extension in registry["extensions"]:
+    for extension in extensions:
         grouped.setdefault(extension["namespace"], []).append(extension)
+    return grouped
+
+
+def namespace_nav(registry: dict, current: dict | None = None) -> str:
+    """Every namespace in the left sidebar, each opening to its extensions.
+
+    The namespace of the current extension starts open, with that extension
+    marked, so a reader can jump to another extension or namespace from any
+    page.
+    """
     items = []
-    for namespace, extensions in grouped.items():
+    for namespace, extensions in by_namespace(registry["extensions"]).items():
+        here = current is not None and current["namespace"] == namespace
+        links = []
+        for extension in extensions:
+            marked = ' aria-current="page"' if here and extension["slug"] == current["slug"] else ""
+            links.append(f'<li><a href="{extension_url(extension)}"{marked}>{escape(extension["name"])}</a></li>')
+        items.append(
+            f'<li><details{" open" if here else ""}>'
+            f'<summary><span>{escape(namespace)}</span><span class="count">{len(extensions)}</span></summary>'
+            f'<ul>{"".join(links)}</ul></details></li>'
+        )
+    return (
+        '<nav class="namespace-nav" aria-label="Namespaces"><h2 class="sidebar-title">Namespaces</h2>'
+        f'<ul>{"".join(items)}</ul></nav>'
+    )
+
+
+def render_home_list(registry: dict) -> str:
+    items = []
+    for namespace, extensions in by_namespace(registry["extensions"]).items():
         links = ", ".join(
             f'<a href="{extension_url(extension)}">{escape(extension["name"])}</a>' for extension in extensions
         )
@@ -245,9 +324,12 @@ def package_panel(registry: dict, extension: dict, language: str, label: str, pa
     key = readme_key(package)
     readme = readmes.get(key) if key else None
     ref = package.get("readmeCommit")
-    base = github_url(registry, package["sourceDirectory"].rstrip("/") + "/", "blob", ref)
+    directory = package["sourceDirectory"].rstrip("/") + "/"
+    base = github_url(registry, directory, "blob", ref)
+    images = github_url(registry, directory, "raw", ref)
     body = (
-        f'<div class="md readme">{render_markdown(package_readme(readme), base_url=base, heading_offset=2)}</div>'
+        f'<div class="md readme">'
+        f"{render_markdown(package_readme(readme), base_url=base, heading_offset=2, image_base_url=images)}</div>"
         if readme
         else ""
     )
@@ -287,8 +369,14 @@ def package_panel(registry: dict, extension: dict, language: str, label: str, pa
 
 
 def extension_page(registry: dict, extension: dict, version: dict, readmes: dict, by_id: dict) -> tuple[str, list]:
-    """The main content of an extension page and its "On this page" sections."""
-    sections: list[tuple[str, str, str]] = []
+    """The main content of an extension page and its "On this page" sections.
+
+    A reader new to the extension sees what it is for first: the overview,
+    the extension's README and the packages to use it from code. The
+    reference (kinds, interface types, fields, values and dependencies)
+    follows. Each section is (id, title, subsections).
+    """
+    sections: list[tuple[str, str, list[tuple[str, str]]]] = []
     latest = extension["versions"][0]["version"]
 
     options = "".join(
@@ -323,7 +411,43 @@ def extension_page(registry: dict, extension: dict, version: dict, readmes: dict
     description = markdown_block(version.get("description"), heading_offset=1)
     if description:
         parts.append(f'<section id="overview">{description}</section>')
-        sections.append(("overview", "Overview", ""))
+        sections.append(("overview", "Overview", []))
+
+    readme_path = extension.get("readme")
+    readme = readmes.get(readme_path) if readme_path else None
+    if readme:
+        directory = readme_path.rsplit("/", 1)[0] + "/" if "/" in readme_path else ""
+        html, headings = render_readme(
+            readme,
+            base_url=github_url(registry, directory, "blob"),
+            image_base_url=github_url(registry, directory, "raw"),
+        )
+        if html.strip():
+            parts.append(
+                '<section id="documentation"><h2>Documentation</h2>'
+                f'<div class="md readme">{html}</div></section>'
+            )
+            sections.append(("documentation", "Documentation", headings))
+
+    packages = version["packages"]
+    if packages:
+        tabs = "".join(
+            f'<button type="button" class="tab" role="tab" id="tab-{key}" aria-controls="package-{key}" '
+            f'aria-selected="{"true" if index == 0 else "false"}">{label}</button>'
+            for index, (key, label) in enumerate((key, label) for key, label in LANGUAGES if key in packages)
+        )
+        panels = "".join(
+            package_panel(registry, extension, key, label, packages[key], readmes)
+            for key, label in LANGUAGES
+            if key in packages
+        )
+        parts.append(
+            '<section id="packages"><h2>Packages</h2>'
+            "<p>Install the package for your language to declare this extension's Conditions from your code.</p>"
+            f'<div class="tabs" data-tabs><div class="tab-list" role="tablist" aria-label="Package language">{tabs}</div>'
+            f"{panels}</div></section>"
+        )
+        sections.append(("packages", "Packages", []))
 
     shown_values: set[int] = set()
     values = version.get("fieldValues", [])
@@ -355,7 +479,7 @@ def extension_page(registry: dict, extension: dict, version: dict, readmes: dict
                 "</div>"
             )
         parts.append(f'<section id="kinds"><h2>Kinds</h2>{"".join(blocks)}</section>')
-        sections.append(("kinds", "Kinds", ""))
+        sections.append(("kinds", "Kinds", []))
 
     if version["interfaceTypes"]:
         blocks = []
@@ -384,7 +508,7 @@ def extension_page(registry: dict, extension: dict, version: dict, readmes: dict
                 "</div>"
             )
         parts.append(f'<section id="interface-types"><h2>Interface types</h2>{"".join(blocks)}</section>')
-        sections.append(("interface-types", "Interface types", ""))
+        sections.append(("interface-types", "Interface types", []))
 
     if version["conditionFields"]:
         blocks = []
@@ -403,7 +527,7 @@ def extension_page(registry: dict, extension: dict, version: dict, readmes: dict
                 + "".join(tables)
             )
         parts.append(f'<section id="condition-fields"><h2>Condition fields</h2>{"".join(blocks)}</section>')
-        sections.append(("condition-fields", "Condition fields", ""))
+        sections.append(("condition-fields", "Condition fields", []))
 
     remaining = [item for index, item in enumerate(values) if index not in shown_values]
     if remaining:
@@ -412,7 +536,7 @@ def extension_page(registry: dict, extension: dict, version: dict, readmes: dict
             + "".join(values_table(item) for item in remaining)
             + "</section>"
         )
-        sections.append(("allowed-values", "Other allowed values", ""))
+        sections.append(("allowed-values", "Other allowed values", []))
 
     if version["dependencies"]:
         items = []
@@ -431,34 +555,21 @@ def extension_page(registry: dict, extension: dict, version: dict, readmes: dict
             "<p>This extension adds to the extensions below. Declare them in the Profile too.</p>"
             f'<ul class="dependencies">{"".join(items)}</ul></section>'
         )
-        sections.append(("dependencies", "Dependencies", ""))
-
-    packages = version["packages"]
-    if packages:
-        tabs = "".join(
-            f'<button type="button" class="tab" role="tab" id="tab-{key}" aria-controls="package-{key}" '
-            f'aria-selected="{"true" if index == 0 else "false"}">{label}</button>'
-            for index, (key, label) in enumerate((key, label) for key, label in LANGUAGES if key in packages)
-        )
-        panels = "".join(
-            package_panel(registry, extension, key, label, packages[key], readmes)
-            for key, label in LANGUAGES
-            if key in packages
-        )
-        parts.append(
-            '<section id="packages"><h2>Packages</h2>'
-            "<p>Packages generated from this version, to write Conditions from your code.</p>"
-            f'<div class="tabs" data-tabs><div class="tab-list" role="tablist" aria-label="Package language">{tabs}</div>'
-            f"{panels}</div></section>"
-        )
-        sections.append(("packages", "Packages", ""))
+        sections.append(("dependencies", "Dependencies", []))
 
     return "".join(parts), sections
 
 
 def on_this_page(sections: list) -> str:
-    links = "".join(f'<li><a href="#{identifier}">{escape(title)}</a></li>' for identifier, title, _ in sections)
-    return f'<nav class="toc" aria-label="On this page"><h2 class="sidebar-title">On this page</h2><ul>{links}</ul></nav>'
+    items = []
+    for identifier, title, subsections in sections:
+        nested = "".join(f'<li><a href="#{child}">{escape(label)}</a></li>' for child, label in subsections)
+        nested_html = f"<ul>{nested}</ul>" if nested else ""
+        items.append(f'<li><a href="#{identifier}">{escape(title)}</a>{nested_html}</li>')
+    return (
+        '<nav class="toc" aria-label="On this page"><h2 class="sidebar-title">On this page</h2>'
+        f'<ul>{"".join(items)}</ul></nav>'
+    )
 
 
 # Pages
@@ -484,6 +595,7 @@ def page(
     current: str = "",
     main_class: str = "",
     sidebar: str = "",
+    namespaces: str = "",
 ) -> str:
     crumbs = "".join(
         '<span aria-hidden="true">›</span>'
@@ -500,6 +612,7 @@ def page(
             "current_home": selected if current == "home" else "",
             "current_extensions": selected if current in ("extensions", "available") else "",
             "current_available": selected if current == "available" else "",
+            "namespaces": namespaces,
             "sidebar": sidebar,
             "main_class": main_class,
             "main": main,
@@ -536,11 +649,14 @@ def search_index(registry: dict) -> list[dict]:
 
 
 def read_readmes(registry: dict, extensions_root: Path | None) -> dict[str, str]:
-    """Package READMEs, from the checkout or, for older packages, from git history."""
+    """Extension and package READMEs, from the checkout or, for older packages, from git history."""
     readmes: dict[str, str] = {}
     if extensions_root is None:
         return readmes
     for extension in registry["extensions"]:
+        path = extension.get("readme")
+        if path and path not in readmes and (extensions_root / path).is_file():
+            readmes[path] = (extensions_root / path).read_text(encoding="utf-8")
         for version in extension["versions"]:
             for package in version["packages"].values():
                 key = readme_key(package)
@@ -589,6 +705,7 @@ def build(registry: dict, output: Path, extensions_root: Path | None = None, roo
             main=fill_template(home, {"home_list": render_home_list(registry)}),
             breadcrumb=[("Home", None)],
             current="home",
+            namespaces=namespace_nav(registry),
         ),
     )
     pages += 1
@@ -610,6 +727,7 @@ def build(registry: dict, output: Path, extensions_root: Path | None = None, roo
             breadcrumb=[("Available extensions", None)],
             current="available",
             main_class="list",
+            namespaces=namespace_nav(registry),
         ),
     )
     pages += 1
@@ -635,6 +753,7 @@ def build(registry: dict, output: Path, extensions_root: Path | None = None, roo
                 current="extensions",
                 main_class="detail",
                 sidebar=on_this_page(sections),
+                namespaces=namespace_nav(registry, extension),
             )
             write(output, extension_url(extension, version["version"]).lstrip("/") + "index.html", html)
             pages += 1
@@ -655,6 +774,7 @@ def build(registry: dict, output: Path, extensions_root: Path | None = None, roo
                 '<a href="/extensions/">Available extensions</a>.</p>'
             ),
             breadcrumb=[("Page not found", None)],
+            namespaces=namespace_nav(registry),
         ),
     )
     pages += 1
