@@ -95,3 +95,15 @@ Run the tests with:
 ```sh
 python3 -m unittest discover -s scripts
 ```
+
+## Pull request previews
+
+Maintainers can comment `/preview` on a pull request to get a temporary public
+link to the site as that pull request would publish it. The link stays up for 30
+minutes, or for a chosen time with `/preview 60` (up to 120 minutes), and then
+closes. Only people with write access to this repository can start a preview.
+
+The preview runs the pull request's own `scripts/` and installs its
+`requirements.txt`, in a separate job that can only read the repository. Before
+commenting `/preview` on a pull request from someone you don't know, read any
+changes to those files.
