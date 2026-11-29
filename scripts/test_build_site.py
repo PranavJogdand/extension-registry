@@ -119,6 +119,21 @@ package main
 See [the guide](docs/guide.md) and [the spec](https://runtimeconditions.io/spec.html).
 """
 
+CATALOG_README = """# AWS SQS extension
+
+Use this when your workload sends messages to a queue.
+
+## Condition shape
+
+The [definition](releases/0.2.0/x.yaml) has the details. ![Flow](docs/flow.png)
+
+### The `queue` interface
+
+One queue.
+
+## Condition shape
+"""
+
 
 class MarkdownTest(unittest.TestCase):
     def test_relative_links_point_at_the_base_and_headings_move_down(self):
@@ -132,6 +147,20 @@ class MarkdownTest(unittest.TestCase):
         self.assertIn('<span class="kn">package</span>', html)
         self.assertIn("&lt;b&gt;x&lt;/b&gt;", html)
         self.assertIn('<span class="nt">kind</span>', build_site.render_markdown("```condition\nkind: x\n```"))
+
+    def test_readme_drops_its_title_and_gives_headings_ids(self):
+        html, headings = build_site.render_readme(
+            CATALOG_README,
+            base_url="https://github.test/blob/abc/catalog/aws/sqs/",
+            image_base_url="https://github.test/raw/abc/catalog/aws/sqs/",
+        )
+        self.assertNotIn("AWS SQS extension", html)
+        self.assertIn('<h3 id="doc-condition-shape">Condition shape</h3>', html)
+        self.assertIn('<h4 id="doc-the-queue-interface">The <code>queue</code> interface</h4>', html)
+        self.assertIn('<h3 id="doc-condition-shape-2">Condition shape</h3>', html)
+        self.assertEqual(headings, [("doc-condition-shape", "Condition shape"), ("doc-condition-shape-2", "Condition shape")])
+        self.assertIn('href="https://github.test/blob/abc/catalog/aws/sqs/releases/0.2.0/x.yaml"', html)
+        self.assertIn('src="https://github.test/raw/abc/catalog/aws/sqs/docs/flow.png"', html)
 
     def test_summary_is_the_first_paragraph_on_one_line(self):
         self.assertEqual(build_site.summary("First `line`\nsecond line.\n\nSecond paragraph."), "First line second line.")
@@ -222,7 +251,7 @@ class PageTest(unittest.TestCase):
     def test_extension_page_shows_kinds_fields_values_and_packages(self):
         html, sections = self.page("aws/sqs", readmes={"bindings/aws-sqs/go/README.md": README})
         self.assertEqual(
-            [identifier for identifier, _, _ in sections], ["overview", "kinds", "interface-types", "packages"]
+            [identifier for identifier, _, _ in sections], ["overview", "packages", "kinds", "interface-types"]
         )
         self.assertIn('<option value="/extensions/aws/sqs/0.2.0/" selected>0.2.0 (latest)</option>', html)
         self.assertIn("<code>interface.operations[].name</code>", html)
@@ -232,6 +261,31 @@ class PageTest(unittest.TestCase):
         typescript = html[html.index('id="package-typescript"') :]
         self.assertNotIn('class="md readme"', typescript)
         self.assertNotIn("older version", html)
+
+    def test_extension_readme_comes_first_and_is_in_on_this_page(self):
+        readmes = {"catalog/aws/sqs/README.md": CATALOG_README, "bindings/aws-sqs/go/README.md": README}
+        html, sections = self.page("aws/sqs", readmes=readmes)
+        self.assertEqual(
+            [identifier for identifier, _, _ in sections],
+            ["overview", "documentation", "packages", "kinds", "interface-types"],
+        )
+        self.assertLess(html.index('id="documentation"'), html.index('id="packages"'))
+        self.assertLess(html.index('id="packages"'), html.index('id="kinds"'))
+        self.assertIn(
+            'href="https://github.com/runtimeconditions/extensions/blob/abc123/catalog/aws/sqs/releases/0.2.0/x.yaml"',
+            html,
+        )
+        toc = build_site.on_this_page(sections)
+        self.assertIn(
+            '<li><a href="#documentation">Documentation</a><ul><li><a href="#doc-condition-shape">Condition shape</a></li>',
+            toc,
+        )
+        self.assertIn('<li><a href="#packages">Packages</a></li>', toc)
+
+    def test_no_readme_means_no_documentation_section(self):
+        html, sections = self.page("rc/config")
+        self.assertNotIn('id="documentation"', html)
+        self.assertNotIn("documentation", [identifier for identifier, _, _ in sections])
 
     def test_older_version_points_to_the_latest(self):
         html, _ = self.page("aws/sqs", index=1)
@@ -282,6 +336,15 @@ class PageTest(unittest.TestCase):
         self.assertIn("/blob/bindings/demo/go/v0.2.0/bindings/demo/go/g.md", html)
         self.assertIn("<dt>Registry</dt>", html)
 
+    def test_namespace_nav_lists_every_namespace_and_opens_the_current_one(self):
+        html = build_site.namespace_nav(REGISTRY, REGISTRY["extensions"][0])
+        self.assertLess(html.index("<span>aws</span>"), html.index("<span>rc</span>"))
+        self.assertIn('<details open><summary><span>aws</span><span class="count">1</span></summary>', html)
+        self.assertIn('<a href="/extensions/aws/sqs/" aria-current="page">sqs</a>', html)
+        self.assertIn('<details><summary><span>rc</span>', html)
+        self.assertIn('<a href="/extensions/rc/config/">config</a>', html)
+        self.assertNotIn("open", build_site.namespace_nav(REGISTRY))
+
     def test_template_placeholder_without_a_value_fails(self):
         with self.assertRaisesRegex(build_site.SiteError, "missing"):
             build_site.fill_template("{{missing}}", {})
@@ -294,6 +357,8 @@ class BuildTest(unittest.TestCase):
             extensions = temp / "extensions"
             (extensions / "bindings/aws-sqs/go").mkdir(parents=True)
             (extensions / "bindings/aws-sqs/go/README.md").write_text(README, encoding="utf-8")
+            (extensions / "catalog/aws/sqs").mkdir(parents=True)
+            (extensions / "catalog/aws/sqs/README.md").write_text(CATALOG_README, encoding="utf-8")
             registry_path = temp / "registry.json"
             registry_path.write_text(json.dumps(REGISTRY), encoding="utf-8")
             output = temp / "site"
@@ -316,6 +381,9 @@ class BuildTest(unittest.TestCase):
                 self.assertTrue((output / relative).is_file(), relative)
             latest = (output / "extensions/aws/sqs/index.html").read_text(encoding="utf-8")
             self.assertIn('<span class="kn">package</span>', latest)
+            self.assertIn('<h3 id="doc-condition-shape">Condition shape</h3>', latest)
+            self.assertIn('<nav class="namespace-nav"', latest)
+            self.assertIn('<details open><summary><span>aws</span>', latest)
             self.assertNotIn("{{", latest)
             listing = (output / "extensions/index.html").read_text(encoding="utf-8")
             self.assertIn("2 extensions", listing)

@@ -25,16 +25,24 @@ Pages on every push to `main`, and when the extensions repository sends an
 | `/extensions/<namespace>/<name>/<version>/` | One version of an extension |
 | `/404.html` | Page not found |
 
-An extension page has the description, the kinds, the interface types with
-their fields and allowed values, the Condition fields, the dependencies, and a
-tab for each package language with the package README. Markdown and code
-highlighting are rendered at build time, so pages read fine without
-JavaScript.
+An extension page starts with what a new reader needs: the description, the
+extension's README from the catalog, and a tab for each package language with
+the package README, which shows how to install and use it. The reference
+follows: the kinds, the interface types with their fields and allowed values,
+the Condition fields and the dependencies. "On this page" lists the README's
+sections too. Markdown and code highlighting are rendered at build time, so
+pages read fine without JavaScript.
+
+The left sidebar lists every namespace, such as `aws`, `nats` and `rc`, on
+every page. Each one opens to its extensions, and the namespace of the
+extension being read starts open, so you can jump between extensions from
+anywhere.
 
 `site/assets/theme.js` adds a light and dark toggle to the header, like the one
 on runtimeconditions.io; pages follow the system until the reader picks one.
-`site/assets/registry.js` adds the search box, the package tabs, copy buttons
-and the version chooser. Search looks at names, kinds, interface types, field
+`site/assets/registry.js` adds the search box, the package tabs, copy buttons,
+the version chooser, and marks the section being read in "On this page" as
+the page scrolls. Search looks at names, kinds, interface types, field
 names and package names. More than one match shows cards; exactly one match
 shows that extension's details. Press `/` to search, and Enter to open the
 first result. `?q=` in the URL starts a search.

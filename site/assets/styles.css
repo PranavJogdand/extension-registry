@@ -416,6 +416,99 @@ h3 {
   color: var(--ink);
 }
 
+/* README headings sit under "Documentation". */
+.toc ul ul a {
+  padding: 3px 10px 3px 22px;
+  font-size: 13px;
+}
+
+/* Every namespace, each opening to its extensions. */
+.namespace-nav ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.namespace-nav summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  color: var(--ink);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.namespace-nav summary::-webkit-details-marker {
+  display: none;
+}
+
+.namespace-nav summary::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+}
+
+.namespace-nav details[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.namespace-nav summary:hover {
+  background: var(--input);
+}
+
+.namespace-nav .count {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.namespace-nav details ul {
+  margin: 2px 0 6px 14px;
+}
+
+.namespace-nav details a {
+  display: block;
+  padding: 4px 10px;
+  border-left: 2px solid var(--line);
+  color: var(--muted);
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.namespace-nav details a:hover {
+  border-left-color: var(--accent);
+  color: var(--ink);
+}
+
+.namespace-nav details a[aria-current="page"] {
+  border-left-color: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* The section being read, marked by registry.js as the page scrolls. */
+.toc a.active {
+  border-left-color: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.toc a.active-parent {
+  color: var(--ink);
+}
+
+.readme [id] {
+  scroll-margin-top: 16px;
+}
+
 /* List and detail pages are read left to right, unlike the centred home page. */
 .content.list,
 .content.detail {

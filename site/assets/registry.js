@@ -1,4 +1,4 @@
-// Search, package tabs, copy buttons and the version chooser.
+// Search, package tabs, copy buttons, the version chooser and the "On this page" highlight.
 // Every page works without this script; it only adds these conveniences.
 (() => {
   const LANGUAGE_KEY = "registry-language";
@@ -98,6 +98,61 @@
     setUpTabs(root);
     setUpCopyButtons(root);
     setUpVersionSelect(root);
+  };
+
+  // Scrollspy: "On this page" marks the section being read, and its parent
+  // section when it is a README heading, and keeps that link in view.
+  const setUpScrollSpy = () => {
+    const toc = document.querySelector(".toc");
+    if (!toc) return;
+    const entries = [...toc.querySelectorAll('a[href^="#"]')]
+      .map((link) => ({ link, target: document.getElementById(decodeURIComponent(link.hash.slice(1))) }))
+      .filter((entry) => entry.target);
+    if (!entries.length) return;
+    let current = null;
+    let frame = 0;
+
+    const keepInView = (link) => {
+      const box = toc.getBoundingClientRect();
+      const item = link.getBoundingClientRect();
+      if (item.top < box.top) toc.scrollTop -= box.top - item.top + 8;
+      else if (item.bottom > box.bottom) toc.scrollTop += item.bottom - box.bottom + 8;
+    };
+
+    const update = () => {
+      frame = 0;
+      if (toc.hidden) return;
+      const line = 64;
+      const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+      let active = entries[0];
+      if (atBottom) {
+        active = entries[entries.length - 1];
+      } else {
+        for (const entry of entries) {
+          if (entry.target.getBoundingClientRect().top <= line) active = entry;
+        }
+      }
+      if (active === current) return;
+      current = active;
+      for (const { link } of entries) {
+        link.classList.remove("active", "active-parent");
+        link.removeAttribute("aria-current");
+      }
+      if (!active) return;
+      active.link.classList.add("active");
+      active.link.setAttribute("aria-current", "location");
+      const parent = active.link.parentElement.parentElement.closest("li");
+      const parentLink = parent && parent.querySelector(":scope > a");
+      if (parentLink) parentLink.classList.add("active-parent");
+      keepInView(active.link);
+    };
+
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    update();
   };
 
   // Search: more than one match shows cards, exactly one shows its details.
@@ -242,5 +297,6 @@
   };
 
   setUpContent(document);
+  setUpScrollSpy();
   setUpSearch();
 })();
